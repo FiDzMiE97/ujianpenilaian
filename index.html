@@ -147,7 +147,8 @@
     td:last-child { color: #315940; font-weight: 650; }
     .steps { margin: 0; padding-left: 22px; color: #526b73; }
     .steps li + li { margin-top: 8px; }
-    a { color: var(--teal-dark); font-weight: 650; }
+    a { color: var(--teal-dark); font-weight: 650; overflow-wrap:anywhere; }
+    #phone-access + div > div { min-width:0; max-width:100%; }
     .public-note { margin-top: 14px !important; padding: 12px 13px; border-radius: 11px; background: #fff8e5; color: #66562a !important; font-size: 14px; }
     footer { padding: 0 0 28px; color: #647a82; font-size: 13px; }
     /* BAHAGIAN 2: ruang kerja kes. Ubah warna dalam :root di atas. */
@@ -715,6 +716,7 @@
         const value = raw[key];
         if (numericKeys.includes(key)) {
           if (!["string","number"].includes(typeof value) || !numericPattern.test(String(value).trim()) || !Number.isFinite(Number(value))) throw new Error("Nilai nombor tidak sah: "+key);
+          if(Number(value)===0 && /[1-9]/.test(String(value).trim().split(/[eE]/)[0]))throw new Error("Nilai terlalu kecil: "+key);
           result[key] = Number(value);
         } else {
           if (typeof value !== "string" || value.length > 4000) throw new Error("Medan tidak sah: "+key);
@@ -894,7 +896,9 @@
     }
     $("save-case").onclick=()=>{
       try {
-        const content=JSON.stringify(exportCase(),null,2);
+        const data=exportCase();
+        parseCase(data); // Setiap fail yang berjaya disimpan mesti boleh dibuka semula.
+        const content=JSON.stringify(data,null,2);
         if(new TextEncoder().encode(content).length>MAX_FILE_BYTES) throw new Error("Fail melebihi 5 MB. Kurangkan teks atau bilangan rekod sebelum menyimpan.");
         download("kes-hartanah-melaka.json",content,"application/json");dirty=false;
         message("Muat turun dimulakan, termasuk draf semasa. Pastikan fail tersimpan sebelum menutup.");
@@ -925,6 +929,7 @@
         const imported=data.records.map(normaliseRecord), keys=new Set(records.map(fingerprint)), added=[];
         imported.forEach(r=>{const key=fingerprint(r);if(!keys.has(key)){keys.add(key);added.push({...r,id:crypto.randomUUID(),selected:false});}});
         checkRecordBudget([...records,...added]);
+        if(!added.length){message("0 rekod ditambah; "+imported.length+" pendua diabaikan. Draf semasa dikekalkan.");return;}
         records.push(...added);renderRecords();changed();message(added.length+" rekod ditambah; "+(imported.length-added.length)+" pendua diabaikan.");
       }catch(error){if(request===fileLoadVersion)message("Import dibatalkan: "+error.message);}
     };
