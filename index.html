@@ -172,7 +172,11 @@
     .record { padding:16px; border:1px solid var(--line); border-radius:14px; background:#fafdfc; }
     .record h3 { margin:0 0 5px; }
     .record p { margin:5px 0; font-size:14px; overflow-wrap:anywhere; }
-    .record-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+    .record-toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; }
+    .record-toolbar > div { display:flex; flex-wrap:wrap; gap:6px; }
+    .record h3,.stat strong { overflow-wrap:anywhere; }
+    .paging { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:14px; }
+    #page-label { color:var(--muted); font-size:14px; }
     .record-toolbar label { margin:0; }
     input[type=checkbox] { width:20px; height:20px; vertical-align:middle; accent-color:var(--teal); }
     .stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:16px; }
@@ -239,7 +243,7 @@
         <a href="#case-profile">Kes</a><a href="#calculator">Kalkulator</a><a href="#comparisons">Pembanding</a><a href="#documents">Dokumen</a><a href="#sources">Sumber data</a>
       </nav>
       <section class="panel workspace-panel" id="case-profile">
-        <p class="eyebrow" style="color:var(--teal)">Ruang kerja Melaka · Versi 2</p>
+        <p class="eyebrow" style="color:var(--teal)">Ruang kerja Melaka · Versi 2.1</p>
         <h2>Satu hartanah, satu fail kes</h2>
         <p>Isi maklumat kes, pilih bukti pembanding dan sediakan dokumen. Fail pelanggan disimpan pada peranti anda apabila dimuat turun.</p>
         <form id="case-form">
@@ -327,6 +331,7 @@
               </div>
             </div>
           </section>
+          <p class="hint">Had aplikasi: ukuran 0.0001–1,000,000 unit; aras 1–1,000; kadar RM0–1 bilion/m²; nilai tahunan RM0–1 trilion. Had ini mengawal ralat input, bukan kadar penilaian yang disyorkan.</p>
           <p class="error-message" id="validation-message" role="alert"></p>
         </form>
 
@@ -380,11 +385,16 @@
           <button type="button" id="export-records">Eksport rekod JSON</button>
           <label class="file-button">Import rekod JSON<input type="file" id="import-records" accept=".json,application/json"></label>
         </div>
-        <p class="hint">Import JSON menggunakan struktur yang sama seperti eksport rekod. Import menambah rekod dan mengabaikan pendua kandungan; maksimum 500 rekod.</p>
+        <p class="hint">Import JSON mengikut struktur eksport. Maksimum 500 rekod, fail 5 MB dan jumlah data rekod 4 MB. Fail tidak sah ditolak tanpa menggantikan kerja semasa.</p>
         <h3>Tapis dan pilih</h3>
         <div class="grid-three" id="filter-fields"></div>
         <p id="record-count" class="hint"></p>
         <div id="record-list" class="record-list"></div>
+        <div class="paging" aria-label="Halaman rekod">
+          <button type="button" class="small-button" id="previous-page">Halaman sebelum</button>
+          <span id="page-label" role="status"></span>
+          <button type="button" class="small-button" id="next-page">Halaman seterusnya</button>
+        </div>
         <h3>Analisis rekod terpilih</h3>
         <div class="fields">
           <div><label for="analysis-mode">Jenis bukti</label><div class="select-wrap"><select id="analysis-mode"><option value="transaksi">Transaksi sahaja</option><option value="latihan">Latihan sahaja</option></select></div></div>
@@ -411,8 +421,8 @@
         </div>
         <p id="document-error" class="error-message" role="alert"></p>
         <label for="document-preview">Draf boleh disunting</label>
-        <textarea id="document-preview" class="control" rows="18" placeholder="Draf akan muncul di sini."></textarea>
-        <p class="hint">Mengubah input kes atau pembanding selepas draf disediakan akan meminta anda menjana semula draf. Draf bukan SPA atau laporan penilaian rasmi. Templat pelantikan perlu disemak profesional sebelum digunakan.</p>
+        <textarea id="document-preview" class="control" maxlength="100000" rows="18" placeholder="Draf akan muncul di sini."></textarea>
+        <p class="hint">Draf semasa termasuk suntingan disimpan dalam fail kes versi baharu. Mengubah input kes atau pembanding membatalkan draf lama. Maksimum draf 100,000 aksara. Draf bukan SPA atau laporan penilaian rasmi; templat pelantikan perlu disemak profesional.</p>
       </section>
 
       <section class="panel workspace-panel" id="sources">
@@ -509,13 +519,25 @@
     const conversionFormat = new Intl.NumberFormat("ms-MY", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
     const currencyFormat = new Intl.NumberFormat("ms-MY", { style: "currency", currency: "MYR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const sqMPerSqFt = 0.09290304;
+    const numericPattern = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+    const calculatorLimits = {
+      landWidth:[0.0001,1e6],landLength:[0.0001,1e6],buildingWidth:[0.0001,1e6],buildingLength:[0.0001,1e6],
+      buildingFloors:[1,1000],landRate:[0,1e9],buildingRate:[0,1e9],annualValue:[0,1e12],taxRate:[0,100]
+    };
+    function validCalculatorNumber(key,raw) {
+      if (typeof raw !== "string" || !numericPattern.test(raw)) return false;
+      const value=Number(raw), limits=calculatorLimits[key];
+      return Number.isFinite(value) && value>=limits[0] && value<=limits[1] &&
+        (value!==0 || !/[1-9]/.test(raw.split(/[eE]/)[0])) &&
+        (key!=="buildingFloors" || Number.isInteger(value));
+    }
 
     function number(id, label, allowZero, errors) {
       const field = fields[id];
       const raw = field.value.trim();
       const value = raw === "" ? NaN : Number(raw);
-      const valid = Number.isFinite(value) && (allowZero ? value >= 0 : value > 0);
-      if (!valid) errors.push({ field: field, label: label + (allowZero ? " mesti nombor sifar atau lebih." : " mesti nombor lebih daripada sifar.") });
+      const valid = validCalculatorNumber(id,raw);
+      if (!valid) errors.push({ field: field, label: label + " mesti dalam julat " + calculatorLimits[id].join(" hingga ") + (id==="buildingFloors" ? " (nombor bulat)." : ".") });
       return value;
     }
     function setText(id, value) { document.getElementById(id).textContent = value; }
@@ -564,8 +586,8 @@
       const buildingValue = buildingArea * buildingRate;
       const propertyValue = landValue + buildingValue;
       const annualTax = annualValue * taxRate / 100;
-      if (![landArea, buildingArea, landValue, buildingValue, propertyValue, annualTax].every(Number.isFinite)) {
-        validation.textContent = "Nilai terlalu besar untuk dikira. Kurangkan input.";
+      if (![landArea, buildingArea, landValue, buildingValue, propertyValue, annualTax].every(Number.isFinite) || landArea>1e9 || buildingArea>1e9 || propertyValue>1e12) {
+        validation.textContent = "Hasil melebihi had aplikasi: keluasan maksimum 1 bilion m² dan jumlah nilai maksimum RM1 trilion. Semak unit dan input.";
         validation.classList.add("visible");
         showEmptyResults();
         status.textContent = "Pengiraan tidak sah.";
@@ -663,9 +685,12 @@
       ["from","Dari tarikh","date"], ["until","Hingga tarikh","date"]
     ],"f-");
     let records = [], editingId = null, dirty = false, documentReady = false;
+    let recordPage=1, filterTimer, fileLoadVersion=0;
+    const PAGE_SIZE=25, MAX_FILE_BYTES=5000000, MAX_RECORD_BYTES=4000000, MAX_DRAFT_LENGTH=100000;
     const numericKeys = ["price","landArea","buildingArea","adjustment"];
+    const localDateFormat=new Intl.DateTimeFormat("en-CA",{year:"numeric",month:"2-digit",day:"2-digit",timeZone:"Asia/Kuala_Lumpur"});
     function today() {
-      return new Intl.DateTimeFormat("en-CA", {year:"numeric",month:"2-digit",day:"2-digit",timeZone:"Asia/Kuala_Lumpur"}).format(new Date());
+      return localDateFormat.format(new Date());
     }
     function read(schema,prefix) {
       return Object.fromEntries(schema.map(([key]) => [key,$(prefix+key).value.trim()]));
@@ -689,7 +714,7 @@
       recordSchema.forEach(([key,,type]) => {
         const value = raw[key];
         if (numericKeys.includes(key)) {
-          if (!["string","number"].includes(typeof value) || String(value).trim() === "" || !Number.isFinite(Number(value))) throw new Error("Nilai nombor tidak sah: "+key);
+          if (!["string","number"].includes(typeof value) || !numericPattern.test(String(value).trim()) || !Number.isFinite(Number(value))) throw new Error("Nilai nombor tidak sah: "+key);
           result[key] = Number(value);
         } else {
           if (typeof value !== "string" || value.length > 4000) throw new Error("Medan tidak sah: "+key);
@@ -700,7 +725,7 @@
       if (!result.locality || !result.source || !result.license || !result.reason) throw new Error("Lengkapkan lokasi, sumber, kebenaran penggunaan dan alasan.");
       if (!validDate(result.date) || !validDate(result.checkedOn)) throw new Error("Tarikh rekod dan tarikh semakan mesti sah.");
       if (result.date > today() || result.checkedOn > today()) throw new Error("Tarikh bukti atau semakan tidak boleh pada masa hadapan.");
-      if (result.price <= 0 || result.price > 1e12 || result.landArea < 0 || result.buildingArea < 0 || Math.max(result.landArea,result.buildingArea) <= 0 || Math.max(result.landArea,result.buildingArea) > 1e9) throw new Error("Harga mesti positif dan sekurang-kurangnya satu keluasan mesti positif. Semak had input.");
+      if (result.price < 0.01 || result.price > 1e12 || result.landArea < 0 || result.buildingArea < 0 || Math.max(result.landArea,result.buildingArea) <= 0 || Math.max(result.landArea,result.buildingArea) > 1e9) throw new Error("Harga mesti RM0.01 hingga RM1 trilion dan sekurang-kurangnya satu keluasan mesti positif. Semak had input.");
       if ([result.landArea,result.buildingArea].some(area=>area>0 && area<0.0001)) throw new Error("Keluasan positif mestilah sekurang-kurangnya 0.0001 m².");
       if (result.adjustment < -90 || result.adjustment > 100) throw new Error("Pelarasan mesti antara -90% hingga 100%.");
       if (result.evidence !== "latihan" && !safeURL(result.url)) throw new Error("Rekod sebenar memerlukan pautan sumber HTTPS yang sah.");
@@ -712,6 +737,10 @@
     function fingerprint(record) {
       return JSON.stringify(recordSchema.map(([key]) => record[key]));
     }
+    function checkRecordBudget(list) {
+      if(list.length>500 || new TextEncoder().encode(JSON.stringify(list)).length>MAX_RECORD_BYTES) throw new Error("Had data dicapai: maksimum 500 rekod atau 4 MB. Bahagikan kepada beberapa fail kes.");
+      return list;
+    }
     function validateProfile(data,schema) {
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Profil fail tidak sah.");
       schema.forEach(([key,,type]) => {
@@ -721,6 +750,7 @@
       return data;
     }
     function invalidateDocument() {
+      $("print-sheet").textContent="";
       if (documentReady) {
         documentReady = false;
         $("document-preview").value = "";
@@ -731,23 +761,31 @@
     }
     function changed() { dirty = true; invalidateDocument(); updateAnalysis(); }
     function getAreas() {
-      const values = ["landWidth","landLength","buildingWidth","buildingLength","buildingFloors"].map(key => Number(fields[key].value));
-      if (values.some(n => !Number.isFinite(n) || n <= 0) || !Number.isInteger(values[4])) return null;
+      const keys=["landWidth","landLength","buildingWidth","buildingLength","buildingFloors"];
+      if(keys.some(key=>!validCalculatorNumber(key,fields[key].value.trim())))return null;
+      const values = keys.map(key => Number(fields[key].value));
       const factor = fields.unit.value === "ft" ? .09290304 : 1;
       const land = values[0]*values[1]*factor, building = values[2]*values[3]*values[4]*factor;
-      return [land,building].every(Number.isFinite) ? {tanah:land,bangunan:building} : null;
+      return [land,building].every(area=>Number.isFinite(area)&&area>0&&area<=1e9) ? {tanah:land,bangunan:building} : null;
     }
     function analyse(all,profile,mode,basis,areas) {
       const selected = all.filter(r => r.selected);
+      const dateValid=validDate(profile.valuationDate);
       const eligible = selected.filter(r => r.evidence === mode && r.district === profile.district &&
         r.propertyType === profile.propertyType && r.tenure === profile.tenure &&
-        validDate(profile.valuationDate) && r.date <= profile.valuationDate &&
+        dateValid && r.date <= profile.valuationDate &&
         r[basis === "tanah" ? "landArea" : "buildingArea"] > 0);
       const rates = eligible.map(r => r.price / r[basis === "tanah" ? "landArea" : "buildingArea"] * (1+r.adjustment/100)).sort((a,b)=>a-b);
       const middle = Math.floor(rates.length/2);
       const median = rates.length ? (rates.length%2 ? rates[middle] : (rates[middle-1]+rates[middle])/2) : null;
-      const indication = rates.length >= 3 && areas && Number.isFinite(median * areas[basis]) ? median*areas[basis] : null;
-      return {selected:selected.length,eligible,rates,median,indication};
+      const candidate=areas && median!==null ? median*areas[basis] : NaN;
+      const indication = rates.length >= 3 && Number.isFinite(candidate) && candidate>0 && candidate<=1e12 ? candidate : null;
+      const warnings=[];
+      const otherLocality=eligible.filter(r=>r.locality.trim().toLocaleLowerCase()!==(profile.locality||"").trim().toLocaleLowerCase()).length;
+      const oldEvidence=eligible.filter(r=>(new Date(profile.valuationDate)-new Date(r.date))/86400000>730).length;
+      if(otherLocality)warnings.push(otherLocality+" rekod berlainan taman/lokasi; semak kesesuaian secara manual.");
+      if(oldEvidence)warnings.push(oldEvidence+" rekod melebihi 730 hari pada tarikh penilaian; semak kesan masa.");
+      return {selected:selected.length,eligible,rates,median,indication,warnings};
     }
     function currentAnalysis() {
       return analyse(records,read(profileSchema,"p-"),$("analysis-mode").value,$("analysis-basis").value,getAreas());
@@ -758,9 +796,10 @@
       $("analysis-median").textContent = result.median === null ? "—" : currencyFormat.format(result.median);
       $("analysis-value").textContent = result.indication === null ? "—" : currencyFormat.format(result.indication);
       const mode = $("analysis-mode").value === "latihan" ? "LATIHAN REKAAN. " : "";
-      $("analysis-message").textContent = mode + (result.indication === null ? "Bukti pembanding tidak mencukupi atau keluasan subjek belum sah. Pilih sekurang-kurangnya 3 rekod yang sesuai." : "Indikasi pengiraan untuk semakan penilai; bilangan rekod sahaja bukan ukuran kebolehpercayaan.");
+      $("analysis-message").textContent = mode + (result.indication === null ? "Tiada indikasi: perlukan 3 rekod layak, keluasan subjek sah dan hasil tidak melebihi RM1 trilion." : "Indikasi pengiraan untuk semakan penilai; bilangan rekod sahaja bukan ukuran kebolehpercayaan.");
       $("analysis-range").textContent = result.selected+" dipilih keseluruhan; "+(result.selected-result.rates.length)+" tidak layak. Asas: "+$("analysis-basis").value+". Hanya jenis, daerah dan pegangan sama serta tarikh tidak melebihi tarikh penilaian digunakan. Penapis paparan tidak membatalkan pilihan."+
-        (result.rates.length ? " Julat kadar terlaras: "+currencyFormat.format(result.rates[0])+" – "+currencyFormat.format(result.rates.at(-1))+" / m²." : "");
+        (result.rates.length ? " Julat kadar terlaras: "+currencyFormat.format(result.rates[0])+" – "+currencyFormat.format(result.rates.at(-1))+" / m²." : "")+
+        (result.warnings.length ? " Perhatian: "+result.warnings.join(" ") : "");
     }
     function paragraph(parent,text) { const p = document.createElement("p"); p.textContent = text; parent.append(p); }
     function renderRecords() {
@@ -770,9 +809,13 @@
         ["district","propertyType","tenure"].every(key => $("f-"+key).value === "Semua" || $("f-"+key).value === r[key]) &&
         (!$("f-from").value || r.date >= $("f-from").value) && (!$("f-until").value || r.date <= $("f-until").value));
       $("record-list").replaceChildren();
-      $("record-count").textContent = filtered.length+" dipaparkan daripada "+records.length+" rekod.";
+      const pages=Math.max(1,Math.ceil(filtered.length/PAGE_SIZE));
+      recordPage=Math.max(1,Math.min(recordPage,pages));
+      $("record-count").textContent = filtered.length+" sepadan daripada "+records.length+" rekod. Maksimum 25 kad dipaparkan sekali.";
+      $("page-label").textContent="Halaman "+recordPage+" / "+pages;
+      $("previous-page").disabled=recordPage===1;$("next-page").disabled=recordPage===pages;
       if (!filtered.length) paragraph($("record-list"),"Tiada rekod untuk paparan ini. Tambah rekod atau cuba data latihan.");
-      filtered.forEach(record => {
+      filtered.slice((recordPage-1)*PAGE_SIZE,recordPage*PAGE_SIZE).forEach(record => {
         const card = document.createElement("article"); card.className = "record";
         const bar = document.createElement("div"); bar.className = "record-toolbar";
         const label = document.createElement("label"), check = document.createElement("input"); check.type = "checkbox"; check.checked = record.selected;
@@ -803,17 +846,18 @@
       try {
         const record=normaliseRecord({...read(recordSchema,"r-"),id:editingId,selected:editingId ? records.find(r=>r.id===editingId).selected : false});
         if(records.some(r=>r.id!==editingId && fingerprint(r)===fingerprint(record))) throw new Error("Rekod ini sudah wujud.");
-        if(editingId) records=records.map(r=>r.id===editingId ? record : r);
-        else { if(records.length>=500) throw new Error("Had 500 rekod dicapai.");records.push(record); }
+        records=checkRecordBudget(editingId ? records.map(r=>r.id===editingId ? record : r) : [...records,record]);
         cancelEdit();renderRecords();changed();message("Rekod disimpan dalam sesi. Muat turun fail kes untuk menyimpannya.");
       } catch(error) { $("record-error").textContent=error.message;$("record-error").classList.add("visible"); }
     };
     $("demo-records").onclick=()=>{
       const examples=[["Contoh taman A — rekaan",300000,200,100],["Contoh taman B — rekaan",330000,220,110],["Contoh taman C — rekaan",360000,240,120]];
+      const added=[];
       examples.forEach(([locality,price,landArea,buildingArea])=>{
         const record=normaliseRecord({locality,price,landArea,buildingArea,district:"Melaka Tengah",propertyType:"Teres",tenure:"Kekal",date:"2025-01-15",evidence:"latihan",adjustment:0,reason:"Contoh formula sahaja",source:"Data latihan rekaan aplikasi",url:"",license:"Data rekaan untuk latihan",checkedOn:today(),selected:true});
-        if(records.length<500 && !records.some(r=>fingerprint(r)===fingerprint(record))) records.push(record);
+        if(!records.some(r=>fingerprint(r)===fingerprint(record)))added.push(record);
       });
+      try{checkRecordBudget([...records,...added]);records.push(...added);}catch(error){message(error.message);return;}
       $("analysis-mode").value="latihan";renderRecords();changed();message("Data rekaan ditambah. Untuk analisis latihan, tetapkan kes kepada Melaka Tengah, Teres, Kekal dan tarikh selepas 15 Jan 2025.");
     };
     function download(name,value,type) {
@@ -821,54 +865,71 @@
       anchor.href=url;anchor.download=name;document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
     function exportCase() {
-      return {format:"melaka-property-case",version:1,profile:read(profileSchema,"p-"),calculator:Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value])),
-        records,analysis:{mode:$("analysis-mode").value,basis:$("analysis-basis").value},document:read(docSchema,"d-")};
+      return {format:"melaka-property-case",version:2,profile:read(profileSchema,"p-"),calculator:Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value])),
+        records,analysis:{mode:$("analysis-mode").value,basis:$("analysis-basis").value},document:read(docSchema,"d-"),
+        draftText:documentReady ? $("document-preview").value : ""};
     }
     function parseCase(value) {
-      if(!value || value.format!=="melaka-property-case" || value.version!==1) throw new Error("Format atau versi fail kes tidak disokong.");
+      if(!value || value.format!=="melaka-property-case" || ![1,2].includes(value.version)) throw new Error("Format atau versi fail kes tidak disokong.");
       validateProfile(value.profile,profileSchema);validateProfile(value.document,docSchema);
       if(!value.calculator || typeof value.calculator!=="object") throw new Error("Kalkulator tidak sah.");
       Object.keys(fields).forEach(key=>{
         const v=value.calculator[key];
-        if(typeof v!=="string" || v.length>100 || (key==="unit" ? !["m","ft"].includes(v) : v!=="" && !Number.isFinite(Number(v)))) throw new Error("Input kalkulator tidak sah.");
+        if(typeof v!=="string" || v.length>100 || (key==="unit" ? !["m","ft"].includes(v) : v!=="" && !validCalculatorNumber(key,v))) throw new Error("Input kalkulator tidak sah: "+key);
       });
       if(!value.analysis || !["transaksi","latihan"].includes(value.analysis.mode) || !["tanah","bangunan"].includes(value.analysis.basis)) throw new Error("Tetapan analisis tidak sah.");
       if(!Array.isArray(value.records) || value.records.length>500) throw new Error("Senarai rekod tidak sah.");
       const parsed=value.records.map(normaliseRecord);
+      checkRecordBudget(parsed);
       if(new Set(parsed.map(r=>r.id)).size!==parsed.length || new Set(parsed.map(fingerprint)).size!==parsed.length) throw new Error("Fail kes mengandungi rekod pendua.");
-      return {...value,records:parsed};
+      const draftText=value.version===2 ? value.draftText : "";
+      if(typeof draftText!=="string" || draftText.length>MAX_DRAFT_LENGTH) throw new Error("Draf fail tidak sah atau terlalu panjang.");
+      return {...value,records:parsed,draftText};
     }
     async function readFile(input) {
       const file=input.files[0];if(!file) return null;
-      try { if(file.size>5000000) throw new Error("Fail melebihi had 5 MB.");return JSON.parse(await file.text()); }
-      finally { input.value=""; }
+      input.value="";
+      if(file.size>MAX_FILE_BYTES) throw new Error("Fail melebihi had 5 MB.");
+      return JSON.parse((await file.text()).replace(/^\uFEFF/,""));
     }
     $("save-case").onclick=()=>{
-      download("kes-hartanah-melaka.json",JSON.stringify(exportCase(),null,2),"application/json");dirty=false;
-      message("Fail kes dimuat turun. Draf teks tidak disimpan; jana semula selepas membuka kes.");
+      try {
+        const content=JSON.stringify(exportCase(),null,2);
+        if(new TextEncoder().encode(content).length>MAX_FILE_BYTES) throw new Error("Fail melebihi 5 MB. Kurangkan teks atau bilangan rekod sebelum menyimpan.");
+        download("kes-hartanah-melaka.json",content,"application/json");dirty=false;
+        message("Muat turun dimulakan, termasuk draf semasa. Pastikan fail tersimpan sebelum menutup.");
+      }catch(error){message("Kes belum disimpan: "+error.message);}
     };
     $("open-case").onchange=async event=>{
+      const request=++fileLoadVersion;
       try {
         const raw=await readFile(event.target);if(!raw)return;const data=parseCase(raw);
+        if(request!==fileLoadVersion)return;
         if(dirty && !confirm("Gantikan kerja semasa dengan fail ini? Muat turun kes dahulu jika ingin menyimpannya."))return;
         write(profileSchema,"p-",data.profile);write(docSchema,"d-",data.document);
         Object.entries(fields).forEach(([key,input])=>input.value=data.calculator[key]);records=data.records;
         $("analysis-mode").value=data.analysis.mode;$("analysis-basis").value=data.analysis.basis;
-        cancelEdit();invalidateDocument();calculate();renderRecords();dirty=false;message("Fail kes dibuka. Semak sumber dan input sebelum menyediakan draf.");
-      }catch(error){message("Fail tidak dibuka: "+error.message);}
+        cancelEdit();invalidateDocument();calculate();renderRecords();
+        $("document-preview").value=data.draftText;documentReady=!!data.draftText.trim();
+        $("print-document").disabled=!documentReady;$("download-document").disabled=!documentReady;
+        $("document-error").classList.remove("visible");dirty=false;message("Fail kes dibuka. Semak sumber dan draf yang dipulihkan sebelum mencetak.");
+      }catch(error){if(request===fileLoadVersion)message("Fail tidak dibuka: "+error.message);}
     };
     $("export-records").onclick=()=>download("pembanding-melaka.json",JSON.stringify({format:"melaka-comparables",version:1,records},null,2),"application/json");
     $("import-records").onchange=async event=>{
+      const request=++fileLoadVersion;
       try{
         const data=await readFile(event.target);if(!data)return;
+        if(request!==fileLoadVersion)return;
         if(data.format!=="melaka-comparables" || data.version!==1 || !Array.isArray(data.records) || data.records.length>500)throw new Error("Format rekod tidak disokong.");
         const imported=data.records.map(normaliseRecord), keys=new Set(records.map(fingerprint)), added=[];
         imported.forEach(r=>{const key=fingerprint(r);if(!keys.has(key)){keys.add(key);added.push({...r,id:crypto.randomUUID(),selected:false});}});
-        if(records.length+added.length>500)throw new Error("Jumlah melebihi 500 rekod.");
+        checkRecordBudget([...records,...added]);
         records.push(...added);renderRecords();changed();message(added.length+" rekod ditambah; "+(imported.length-added.length)+" pendua diabaikan.");
-      }catch(error){message("Import dibatalkan: "+error.message);}
+      }catch(error){if(request===fileLoadVersion)message("Import dibatalkan: "+error.message);}
     };
     function initialiseCase() {
+      fileLoadVersion++;recordPage=1;
       write(profileSchema,"p-",Object.fromEntries(profileSchema.map(([key,,type])=>[key,Array.isArray(type)?type[0]:""])));
       $("p-valuationDate").value=today();
       write(docSchema,"d-",Object.fromEntries(docSchema.map(([key,,type])=>[key,Array.isArray(type)?type[0]:""])));
@@ -877,7 +938,10 @@
       fields.buildingFloors.value="1";fields.unit.value="m";$("analysis-mode").value="transaksi";$("analysis-basis").value="tanah";
       document.querySelectorAll("#filter-fields input").forEach(input=>input.value="");
       document.querySelectorAll("#filter-fields select").forEach(input=>input.selectedIndex=0);
-      calculate();renderRecords();dirty=false;
+      calculate();validation.classList.remove("visible");
+      Object.values(fields).forEach(input=>input.setAttribute("aria-invalid","false"));
+      status.textContent="Masukkan ukuran dan kadar, atau tekan Muat contoh untuk latihan.";
+      renderRecords();dirty=false;
     }
     $("reset-case").onclick=()=>{if(!dirty || confirm("Mulakan kes baharu dan kosongkan sesi ini?")){initialiseCase();message("Kes baharu dibuka.");}};
     ["case-form","calculator","document-fields"].forEach(id=>$(id).addEventListener("input",changed));
@@ -885,10 +949,15 @@
     $("calculator").onsubmit=event=>event.preventDefault();
     $("load-sample").addEventListener("click",()=>{changed();message("Input kalkulator latihan dimuatkan. Nilai ini bukan kadar pasaran Melaka.");});
     ["analysis-mode","analysis-basis"].forEach(id=>$(id).addEventListener("change",changed));
-    $("filter-fields").addEventListener("input",renderRecords);
+    $("filter-fields").addEventListener("input",()=>{clearTimeout(filterTimer);filterTimer=setTimeout(()=>{recordPage=1;renderRecords();},120);});
+    $("previous-page").onclick=()=>{recordPage--;renderRecords();};
+    $("next-page").onclick=()=>{recordPage++;renderRecords();};
+    window.addEventListener("beforeprint",()=>{$("print-sheet").textContent=documentReady ? $("document-preview").value : "Tiada draf semasa. Sediakan draf sebelum mencetak.";});
+    window.addEventListener("afterprint",()=>{$("print-sheet").textContent="";});
     window.addEventListener("beforeunload",event=>{if(dirty){event.preventDefault();event.returnValue="";}});
     function buildDocument() {
       const p=read(profileSchema,"p-"), d=read(docSchema,"d-");
+      validateProfile(p,profileSchema);validateProfile(d,docSchema);
       if(!p.client || !p.address || !p.reference || !p.locality || !validDate(p.valuationDate)) throw new Error("Lengkapkan rujukan kes, nama pelanggan, alamat, taman/mukim dan tarikh penilaian.");
       const heading="DRAF UNTUK SEMAKAN — "+d.kind.toUpperCase()+"\nRujukan: "+p.reference+"\nTarikh penilaian / rujukan kes: "+p.valuationDate;
       const property="\n\nHARTANAH\n"+p.address+"\n"+p.locality+", "+p.district+", Melaka\nJenis: "+p.propertyType+"\nPegangan: "+p.tenure+"\nLot / hak milik: "+(p.title||"Belum disahkan")+"\nTujuan: "+p.purpose;
@@ -905,6 +974,7 @@
           "\n\nANALISIS PERBANDINGAN — "+$("analysis-mode").value.toUpperCase()+"\nAsas: "+basis+"; padanan daerah, jenis dan pegangan. "+a.eligible.length+" rekod layak daripada "+a.selected+" dipilih."+
           "\n"+(a.indication===null ? "Bukti tidak mencukupi. Tiada indikasi nilai dikeluarkan." : "Median kadar terlaras: "+currencyFormat.format(a.median)+"/m²\nIndikasi perbandingan: "+currencyFormat.format(a.indication))+
           "\nIndikasi ini berasingan daripada jumlah tanah + bangunan. Jangan jumlahkan kedua-duanya."+
+          (a.warnings.length ? "\nPerhatian: "+a.warnings.join(" ") : "")+
           (a.eligible.length ? "\n\nBUKTI DIGUNAKAN\n"+a.eligible.map((r,i)=>(i+1)+". "+r.locality+" | "+r.date+" | "+currencyFormat.format(r.price)+" | Tanah "+r.landArea+" m² | Bangunan "+r.buildingArea+" m²\nPelarasan: "+r.adjustment+"% — "+r.reason+"\nSumber: "+r.source+" "+r.url+"\nKebenaran guna: "+r.license+" | Disemak: "+r.checkedOn).join("\n\n"):"")+
           attachments+"\n\nSTATUS\n"+($("analysis-mode").value==="latihan"?"Mengandungi data rekaan latihan; bukan bukti pasaran.\n":"")+
           "Ringkasan kerja daripada input pengguna; bukan laporan penilaian rasmi atau pengesahan hak milik. Sumber dan kesesuaian pembanding perlu disemak penilai.";
@@ -931,7 +1001,9 @@
     }
     $("generate-document").onclick=()=>{
       try{
-        $("document-preview").value=buildDocument();documentReady=true;
+        const text=buildDocument();
+        if(text.length>MAX_DRAFT_LENGTH)throw new Error("Draf melebihi 100,000 aksara. Kurangkan rekod terpilih atau panjang catatan.");
+        $("document-preview").value=text;documentReady=true;
         $("print-document").disabled=false;$("download-document").disabled=false;$("document-error").classList.remove("visible");
         message("Draf disediakan. Semak kandungan sebelum mencetak atau menyerahkan.");
       }catch(error){$("document-error").textContent=error.message;$("document-error").classList.add("visible");}
@@ -952,7 +1024,7 @@
     if(location.protocol==="https:" && location.hostname.endsWith(".github.io")) $("phone-access").textContent="Laman dibuka melalui GitHub Pages. Imbas QR atau kongsi pautan di bawah untuk ujian telefon. Fail kes tidak dikongsi bersama pautan.";
     initialiseCase();
     // Fungsi tulen ini boleh diperiksa tanpa mengubah data pengguna.
-    window.WorkspaceLogic={validDate,normaliseRecord,analyse,parseCase,exportCase,buildDocument,getAreas};
+    window.WorkspaceLogic={validDate,normaliseRecord,analyse,parseCase,exportCase,buildDocument,getAreas,checkRecordBudget,readFile};
   </script>
 </body>
 </html>
